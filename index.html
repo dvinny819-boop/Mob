@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="fr-CA">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>M.O.B Car Club</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+html,body{margin:0;height:100%;background:#0c0718;color:#f3efff;font:16px system-ui,sans-serif}
+#carte{height:100%}
+.boite{position:fixed;z-index:1000;left:12px;right:12px;bottom:calc(16px + env(safe-area-inset-bottom));background:#1b1233;border:1px solid #ff2bd6;border-radius:14px;padding:14px}
+input,button{box-sizing:border-box;width:100%;margin-top:8px;padding:12px;border-radius:8px;border:1px solid #00e5ff;background:#0c0718;color:#f3efff;font:inherit}
+button{background:#c6ff00;color:#111;font-weight:700}
+[hidden]{display:none}
+</style>
+</head>
+<body>
+<div id="carte"></div>
+
+<div class="boite" id="config">
+<b>M.O.B Car Club</b>
+<input id="nom" placeholder="Ton nom">
+<div id="reglages">
+<input id="url" placeholder="URL du projet Supabase" autocapitalize="off">
+<input id="cle" placeholder="Clé publique Supabase" autocapitalize="off">
+</div>
+<button id="go">Entrer</button>
+</div>
+
+<div class="boite" id="barre" hidden>
+<span id="etat">Connexion…</span>
+<button id="cacher">Me cacher</button>
+<button id="inviter">Copier l’invitation</button>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const carte = L.map('carte', { zoomControl: false }).setView([46.8, -71.25], 7);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '© OpenStreetMap' }).addTo(carte);
+
+const lire = () => { try { return JSON.parse(localStorage.getItem('mob')) || {}; } catch { return {}; } };
+let invitation = null;
+try { if (location.hash) invitation = JSON.parse(atob(location.hash.slice(1))); } catch {}
+const reglages = { url: 'https://kginaqfuomeudeugnkxw.supabase.co', cle: 'sb_publishable_m5fpdGF5iwMC9MJhZ4QLuQ_16e9SOGZ', ...lire(), ...invitation };
+$('nom').value = reglages.nom || '';
+$('url').value = reglages.url || '';
+$('cle').value = reglages.cle || '';
+if (reglages.url && reglages.cle) $('reglages').hidden = true;
+
+$('go').onclick = () => {
+  const nom = $('nom').value.trim(), url = $('url').value.trim(), cle = $('cle').value.trim();
+  if (!nom || !url || !cle) return alert('Remplis toutes les cases.');
+  const code = reglages.code || crypto.randomUUID();
+  try { localStorage.setItem('mob', JSON.stringify({ nom, url, cle, code })); } catch {}
+  demarrer(nom, url, cle, code);
+};
+
+function demarrer(nom, url, cle, code) {
+  let canal;
+  try {
+    canal = supabase.createClient(url, cle).channel(code, { config: { presence: { key: crypto.randomUUID() } } });
+  } catch { return alert('Vérifie l’URL et la clé Supabase.'); }
+  $('config').hidden = true;
+  $('barre').hidden = false;
+
+  let position = null, visible = true, centre = false, moi = null;
+  const chums = L.layerGroup().addTo(carte);
+  const point = (p, couleur, texte) => L.circleMarker(p, { radius: 10, color: '#fff', fillColor: couleur, fillOpacity: 1 })
+    .bindTooltip(texte.replace(/</g, '‹'), { permanent: true });
+  const envoyer = () => { if (visible && position) canal.track({ nom, ...position }); };
+
+  canal.on('presence', { event: 'sync' }, () => {
+    chums.clearLayers();
+    for (const [id, v] of Object.entries(canal.presenceState())) {
+      if (id === canal.params.config.presence.key) continue;
+      const p = v[v.length - 1];
+      point([p.lat, p.lng], '#ff2bd6', String(p.nom)).addTo(chums);
+    }
+  }).subscribe(s => {
+    if (s === 'SUBSCRIBED') { $('etat').textContent = 'Connecté'; envoyer(); }
+    if (s === 'CHANNEL_ERROR') $('etat').textContent = 'Erreur de connexion';
+  });
+
+  navigator.geolocation.watchPosition(g => {
+    position = { lat: g.coords.latitude, lng: g.coords.longitude };
+    if (!moi) moi = point([position.lat, position.lng], '#00e5ff', 'Moi').addTo(carte);
+    else moi.setLatLng(position);
+    if (!centre) { carte.setView(position, 13); centre = true; }
+    envoyer();
+  }, () => { $('etat').textContent = 'Autorise la localisation'; }, { enableHighAccuracy: true });
+
+  $('cacher').onclick = () => {
+    visible = !visible;
+    $('cacher').textContent = visible ? 'Me cacher' : 'Caché. Me montrer';
+    if (visible) envoyer(); else canal.untrack();
+  };
+  $('inviter').onclick = () => {
+    const lien = location.href.split('#')[0] + '#' + btoa(JSON.stringify({ url, cle, code }));
+    navigator.clipboard.writeText(lien).then(() => alert('Lien copié. Envoie-le seulement à ta gang.'), () => prompt('Copie ce lien', lien));
+  };
+}
+</script>
+</body>
+</html>
